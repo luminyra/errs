@@ -10,24 +10,24 @@ import (
 	"github.com/luminyra/errs"
 )
 
-const UserID errs.Key[int] = "user_id"
-
 func Example() {
-	err := errs.Wrap(fs.ErrNotExist, "find user", errs.Code.Attr("USER_NOT_FOUND"), UserID.Attr(42))
-	err = errs.Wrap(err, "get profile", slog.String("route", "/users/{id}"))
+	const orderID errs.Key[int] = "order_id"
+	err := errs.Wrap(fs.ErrNotExist, "find order", errs.Code.Attr("ORDER_NOT_FOUND"), orderID.Attr(42), errs.Public.Attr("Order not found."))
+	err = errs.Wrap(err, "get order", slog.String("route", "/orders/{id}"))
 
 	code, _ := errs.Code.From(err)
-	id, _ := UserID.From(err)
+	id, _ := orderID.From(err)
 	fmt.Println(err)
-	fmt.Println(errors.Is(err, fs.ErrNotExist), code, id)
+	public, _ := errs.Public.From(err)
+	fmt.Println(errors.Is(err, fs.ErrNotExist), code, id, public)
 	// Output:
-	// get profile: find user: file does not exist
-	// true USER_NOT_FOUND 42
+	// get order: find order: file does not exist
+	// true ORDER_NOT_FOUND 42 Order not found.
 }
 
 func ExampleError_Attrs() {
-	inner := errs.New("query failed", slog.String("table", "users"), slog.Int("attempt", 1))
-	outer := errs.Wrap(inner, "load users", slog.Int("attempt", 3))
+	inner := errs.New("query failed", slog.String("table", "orders"), slog.Int("attempt", 1))
+	outer := errs.Wrap(inner, "load orders", slog.Int("attempt", 3))
 
 	if e, ok := errs.From(outer); ok {
 		for _, a := range e.Attrs() {
@@ -36,7 +36,7 @@ func ExampleError_Attrs() {
 	}
 	// Output:
 	// attempt=1
-	// table=users
+	// table=orders
 }
 
 func ExampleError_LogValue() {
@@ -56,10 +56,10 @@ func ExampleError_LogValue() {
 func ExampleRecover() {
 	err := errs.Recover(func() {
 		var counts map[string]int
-		counts["alice"]++
-	}, errs.Code.Attr("JOB_PANIC"))
+		counts["SKU-TEA"]++
+	}, errs.Code.Attr("INVENTORY_PANIC"))
 
 	code, _ := errs.Code.From(err)
 	fmt.Println(err, code)
-	// Output: panic: assignment to entry in nil map JOB_PANIC
+	// Output: panic: assignment to entry in nil map INVENTORY_PANIC
 }
