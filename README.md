@@ -7,7 +7,7 @@
 [![Go Report Card](https://goreportcard.com/badge/github.com/luminyra/errs)](https://goreportcard.com/report/github.com/luminyra/errs)
 [![Go 1.27+](https://img.shields.io/badge/Go-1.27%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/doc/devel/release)
 
-errs gives Go errors the context you need when something goes wrong in production: an error code for your API, key-value details such as the user or order involved, a message that is safe to show to users, and a stack trace, all of which appear automatically when you log the error with `log/slog`.
+errs gives Go errors the context you need when something goes wrong in production: an error code for your API, key-value details such as the order involved, a message that is safe to show to users, and a stack trace, all of which appear automatically when you log the error with `log/slog`.
 
 The errors stay ordinary Go errors: `errors.Is`, `errors.As` and `%w` keep working, so you can adopt errs one function at a time.
 
@@ -58,20 +58,20 @@ import (
 
 var ErrNotFound = errors.New("not found")
 
-// UserID is a typed attribute key: it stores an int and reads back an int.
-const UserID errs.Key[int] = "user_id"
+// OrderID is a typed attribute key: it stores an int and reads back an int.
+const OrderID errs.Key[int] = "order_id"
 
-func findUser(id int) error {
+func findOrder(id int) error {
 	// Pretend the database had no row for id.
-	return errs.Wrap(ErrNotFound, "find user",
-		errs.Code.Attr("USER_NOT_FOUND"),
-		errs.Public.Attr("We could not find that user."),
-		UserID.Attr(id),
+	return errs.Wrap(ErrNotFound, "find order",
+		errs.Code.Attr("ORDER_NOT_FOUND"),
+		errs.Public.Attr("We could not find that order."),
+		OrderID.Attr(id),
 	)
 }
 
 func main() {
-	err := findUser(42)
+	err := findOrder(42)
 
 	// The error still works with the standard errors package...
 	fmt.Println(err, "| is ErrNotFound:", errors.Is(err, ErrNotFound))
@@ -79,8 +79,8 @@ func main() {
 	// ...and carries values you can read back with their type.
 	code, _ := errs.Code.From(err)
 	message, _ := errs.Public.From(err)
-	id, _ := UserID.From(err)
-	fmt.Println(code, "|", message, "| user", id)
+	id, _ := OrderID.From(err)
+	fmt.Println(code, "|", message, "| order", id)
 
 	// Logging it with slog expands the attributes (and a stack trace,
 	// dropped here to keep the output short).
@@ -97,9 +97,9 @@ func main() {
 ```
 
 ```text
-find user: not found | is ErrNotFound: true
-USER_NOT_FOUND | We could not find that user. | user 42
-level=ERROR msg="request failed" err.message="find user: not found" err.code=USER_NOT_FOUND err.public="We could not find that user." err.user_id=42
+find order: not found | is ErrNotFound: true
+ORDER_NOT_FOUND | We could not find that order. | order 42
+level=ERROR msg="request failed" err.message="find order: not found" err.code=ORDER_NOT_FOUND err.public="We could not find that order." err.order_id=42
 ```
 
 <p align="center">
@@ -113,12 +113,12 @@ level=ERROR msg="request failed" err.message="find user: not found" err.code=USE
 Each layer wraps the error with a short message and the details it knows about. `Wrap` returns `nil` for a `nil` error, so it can wrap a call's result directly:
 
 ```go
-func (s *Service) Profile(ctx context.Context, id int) (*Profile, error) {
-	user, err := s.users.Find(ctx, id)
+func (s *Service) OrderSummary(ctx context.Context, id int) (*OrderSummary, error) {
+	order, err := s.orders.Find(ctx, id)
 	if err != nil {
-		return nil, errs.Wrap(err, "load profile", UserID.Attr(id))
+		return nil, errs.Wrap(err, "load order", OrderID.Attr(id))
 	}
-	return newProfile(user), nil
+	return newOrderSummary(order), nil
 }
 ```
 
@@ -210,7 +210,7 @@ Capturing the stack trace is most of the cost of creating an error, so create er
 | Inspect | `From`, `Error.Attrs`, `Error.Time`, `Error.Stack`, `%+v` |
 | Log | `Error.LogValue` (used by slog automatically) |
 
-The full reference with runnable examples is on [pkg.go.dev](https://pkg.go.dev/github.com/luminyra/errs). Complete programs live in [`examples/`](examples): [`basic`](examples/basic/main.go) and [`logging`](examples/logging/main.go).
+The full reference with runnable examples is on [pkg.go.dev](https://pkg.go.dev/github.com/luminyra/errs). Run the [order lookup and logging examples](example_test.go) with `make examples`.
 
 ## Versioning
 
