@@ -218,6 +218,12 @@ func BenchmarkCreate(b *testing.B) {
 			sinkError = Wrap(base, "find user", Code.Attr("USER_NOT_FOUND"), userID.Attr(42))
 		}
 	})
+	inner := New("not found")
+	b.Run("Wrap(*Error)", func(b *testing.B) {
+		for b.Loop() {
+			sinkError = Wrap(inner, "find user")
+		}
+	})
 }
 
 func BenchmarkInspect(b *testing.B) {
@@ -335,6 +341,38 @@ func TestDeepChain(t *testing.T) {
 	}
 	if depth, _ := Key[int64]("depth").Outer(err); depth != 3*maxInlineChain-1 {
 		t.Errorf("depth = %d", depth)
+	}
+}
+
+func TestWrapSkipsRedundantStack(t *testing.T) {
+	inner := New("db")
+	for name, err := range map[string]error{
+		"Wrap":       Wrap(inner, "repo"),
+		"Errorf":     Errorf("repo: %w", inner),
+		"Wrap(Join)": Wrap(errors.Join(errors.New("x"), inner), "repo"),
+	} {
+		e := mustFrom(t, err)
+		if e.stack != nil || !e.time.IsZero() {
+			t.Errorf("%s captured a stack although its cause has one", name)
+		}
+		if !e.Time().Equal(mustFrom(t, inner).Time()) {
+			t.Errorf("%s: Time must still report the inner error", name)
+		}
+		if !strings.Contains(fmt.Sprintf("%+v", err), "TestWrapSkipsRedundantStack") {
+			t.Errorf("%s: %%+v lost the stack trace", name)
+		}
+	}
+	// A sentinel has no stack trace, so the Wrap is the only error that can
+	// report one.
+	for name, err := range map[string]error{
+		"Wrap(Sentinel)":          Wrap(errSentinel, "verify"),
+		"Wrap(Errorf(Sentinel))":  Wrap(fmt.Errorf("x: %w", errSentinel), "verify"),
+		"Wrap(Join(Sentinel, x))": Wrap(errors.Join(errSentinel, errors.New("x")), "verify"),
+	} {
+		e := mustFrom(t, err)
+		if e.stack == nil || e.Time().IsZero() {
+			t.Errorf("%s must capture a stack trace", name)
+		}
 	}
 }
 

@@ -18,7 +18,8 @@ const maxStackDepth = 32
 
 // Error is a structured error created by this package: a message, an
 // optional cause, slog attributes, the creation time and a stack trace. An
-// error made by [Sentinel] has no creation time or stack trace. Use From or
+// error made by [Sentinel] has no creation time or stack trace, and neither
+// has one whose cause already contains an *Error with them. Use From or
 // [errors.AsType] to obtain it from an error chain. An *Error is immutable
 // and safe for concurrent use as long as its attribute values are.
 type Error struct {
@@ -67,6 +68,9 @@ func Errorf(format string, args ...any) error {
 // Wrap returns an error that wraps err with a message, attributes and a stack
 // trace, printing as "msg: err". An empty msg prints err's message alone.
 // Wrap returns nil when err is nil, so it can wrap a call's result directly.
+// When err already contains an *Error with a stack trace, Wrap captures no
+// time or stack of its own, since [Error.Time] and [Error.Stack] report the
+// innermost one; wrapping a [Sentinel] still captures them.
 func Wrap(err error, msg string, attrs ...slog.Attr) error {
 	if err == nil {
 		return nil
@@ -97,6 +101,11 @@ func Recover(fn func(), attrs ...slog.Attr) (err error) {
 // so that the captured stack starts at the user's frame.
 func newError(msg string, cause error, attrs []slog.Attr) *Error {
 	e := &Error{msg: msg, cause: cause, attrs: slices.Clone(attrs)}
+	// Time and Stack report the innermost error with a stack trace, so when
+	// the cause already has one, this error's own would never be read.
+	if hasTrace(cause) {
+		return e
+	}
 	// Capture into a stack-allocated array and keep only the frames that
 	// exist: typical stacks are 5-15 frames deep, so this allocates far less
 	// than a full maxStackDepth slice. Skip runtime.Callers, newError and the
@@ -106,6 +115,17 @@ func newError(msg string, cause error, attrs []slog.Attr) *Error {
 	e.time = time.Now()
 	e.stack = slices.Clone(pcs[:n])
 	return e
+}
+
+// hasTrace reports whether an error in the tree of err has a stack trace.
+func hasTrace(err error) bool {
+	var buf [maxInlineChain]*Error
+	for _, e := range appendTree(buf[:0], err) {
+		if e.stack != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // From returns the outermost *Error in the chain of err.

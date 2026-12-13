@@ -205,7 +205,7 @@ A panic value that is an `error` stays in the chain, so `errors.Is` still matche
 
 ## How it works
 
-- An `*errs.Error` holds a message, an optional cause, attributes, its creation time and a stack trace captured when it was created. An error made by `Sentinel` has no time or stack trace, and `Time`, `Stack`, `%+v` and `LogValue` use the innermost error of the chain that has them. It is immutable and safe to share between goroutines.
+- An `*errs.Error` holds a message, an optional cause, attributes, its creation time and a stack trace captured when it was created. An error made by `Sentinel` has no time or stack trace, nor does a `Wrap` whose cause already has one, and `Time`, `Stack`, `%+v` and `LogValue` use the innermost error of the chain that has them. It is immutable and safe to share between goroutines.
 - `Error()` returns `"message: cause"`. `Unwrap` returns the cause, so standard error inspection sees through it.
 - `Key.Attr` keeps the original Go type of a value, so `Key[int]` reads back an `int`. For attributes created with slog functions, `Key.From` returns the type that `slog.Value.Any` reports, which is `int64` for `slog.Int`.
 - `LogValue` resolves the error into a group with `message`, the merged attributes, `time` and `stacktrace`. Any slog handler, including JSON handlers, renders it.
@@ -223,7 +223,7 @@ Measured with the benchmarks in this repository (`make bench`; Go 1.27.4, linux/
 | `Key.From` on a three-level chain | 19 ns | 0 |
 | Logging an error with `slog.NewJSONHandler` | 0.8 µs | 4 |
 
-Capturing the stack trace is most of the cost of creating an error, so create errs errors on failure paths, not in loops that fail as part of normal operation. The stack is captured into a fixed buffer and copied at its real depth, and the formatted trace is cached on the error.
+Capturing the stack trace is most of the cost of creating an error, so create errs errors on failure paths, not in loops that fail as part of normal operation. `errs.Wrap` of an error that already carries a stack trace skips the capture, because only the innermost trace is reported. The stack is captured into a fixed buffer and copied at its real depth, and the formatted trace is cached on the error.
 
 ## API at a glance
 
