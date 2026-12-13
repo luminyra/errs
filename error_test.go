@@ -195,3 +195,96 @@ func TestAttrsWithoutAttributes(t *testing.T) {
 		t.Fatalf("Attrs = %v, want nil", attrs)
 	}
 }
+
+func TestJoinBranches(t *testing.T) {
+	left := New("left", Code.Attr("LEFT"), slog.String("only_left", "l"))
+	right := New("right", Code.Attr("RIGHT"), userID.Attr(7))
+	joined := errors.Join(left, errors.New("plain"), right)
+	for name, err := range map[string]error{
+		"Join":         joined,
+		"Wrap(Join)":   Wrap(joined, "batch"),
+		"Errorf %w %w": fmt.Errorf("batch: %w, %w", left, right),
+	} {
+		// Depth-first pre-order: left comes before right, so right is
+		// further in.
+		if code, _ := Code.From(err); code != "RIGHT" {
+			t.Errorf("%s: Code.From = %q, want the later branch", name, code)
+		}
+		if code, _ := Code.Outer(err); code != "LEFT" {
+			t.Errorf("%s: Code.Outer = %q, want the earlier branch", name, code)
+		}
+		if id, ok := userID.From(err); !ok || id != 7 {
+			t.Errorf("%s: userID.From = %d, %v; the second branch must be searched", name, id, ok)
+		}
+		if id, ok := userID.Outer(err); !ok || id != 7 {
+			t.Errorf("%s: userID.Outer = %d, %v", name, id, ok)
+		}
+	}
+
+	e, _ := From(Wrap(joined, "batch", slog.String("route", "/b")))
+	var keys []string
+	for _, a := range e.Attrs() {
+		keys = append(keys, a.Key+"="+a.Value.String())
+	}
+	if got, want := strings.Join(keys, " "), "route=/b code=RIGHT only_left=l user_id=7"; got != want {
+		t.Errorf("Attrs = %s, want %s", got, want)
+	}
+	if !e.Time().Equal(mustFrom(t, right).Time()) {
+		t.Error("Time must come from the last error with a stack trace in pre-order")
+	}
+	var buf bytes.Buffer
+	slog.New(slog.NewTextHandler(&buf, nil)).Error("failed", "err", e)
+	if out := buf.String(); !strings.Contains(out, "err.user_id=7") || !strings.Contains(out, "err.only_left=l") {
+		t.Errorf("log of a joined error = %s", out)
+	}
+}
+
+func mustFrom(t *testing.T, err error) *Error {
+	t.Helper()
+	e, ok := From(err)
+	if !ok {
+		t.Fatalf("From(%v) found no *Error", err)
+	}
+	return e
+}
+
+func TestJoinNested(t *testing.T) {
+	// Pre-order of Wrap(Join(Wrap(a), b)) is outer, wrapA, a, b.
+	a := New("a", Code.Attr("A"))
+	b := New("b", Code.Attr("B"))
+	err := Wrap(errors.Join(Wrap(a, "wrap a", Code.Attr("WRAP_A")), b), "outer")
+	if code, _ := Code.From(err); code != "B" {
+		t.Errorf("Code.From = %q, want B", code)
+	}
+	if code, _ := Code.Outer(err); code != "WRAP_A" {
+		t.Errorf("Code.Outer = %q, want WRAP_A", code)
+	}
+	if got := mustFrom(t, err).Time(); !got.Equal(mustFrom(t, b).Time()) {
+		t.Errorf("Time = %v, want the time of b", got)
+	}
+}
+
+func TestDeepChain(t *testing.T) {
+	// Deeper than the inline buffer: still correct, just allocating.
+	err := New("root", Code.Attr("ROOT"))
+	for i := range 3 * maxInlineChain {
+		err = Wrap(err, "layer", slog.Int("depth", i))
+		err = errors.Join(err)
+	}
+	if code, _ := Code.From(err); code != "ROOT" {
+		t.Errorf("Code.From = %q", code)
+	}
+	if depth, _ := Key[int64]("depth").Outer(err); depth != 3*maxInlineChain-1 {
+		t.Errorf("depth = %d", depth)
+	}
+}
+
+func TestInspectDoesNotAllocate(t *testing.T) {
+	err := Wrap(Wrap(New("db", Code.Attr("X"), userID.Attr(1)), "repo"), "handler", slog.String("route", "/u"))
+	joined := Wrap(errors.Join(New("a", userID.Attr(1)), New("b", Code.Attr("B"))), "batch")
+	for name, err := range map[string]error{"chain": err, "join": joined} {
+		if n := testing.AllocsPerRun(100, func() { _, _ = userID.From(err); _, _ = Code.Outer(err) }); n != 0 {
+			t.Errorf("%s: Key lookups allocate %v times", name, n)
+		}
+	}
+}

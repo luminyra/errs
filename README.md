@@ -153,9 +153,18 @@ writeJSON(w, statusFor(code), map[string]string{"code": code, "message": message
 
 `Public` keeps user-facing text separate from the error message, which may contain internal details.
 
+`Key.From` returns the value set closest to where the error happened. For values that the last layer to handle an error decides, such as a status or a public message, read them with `Key.Outer`, which returns the outermost value, so a handler can override what a repository set:
+
+```go
+err := errs.Wrap(repoErr, "reserve stock", errs.Public.Attr("The order can no longer be changed."))
+message, _ := errs.Public.Outer(err) // the handler's message, not the repository's
+```
+
 ### Inspect the whole chain
 
-When errors from this package wrap each other, the innermost value of a key wins, because it is closest to where the failure happened:
+When errors from this package wrap each other, the innermost value of a key wins in `Attrs`, `Key.From` and logs, because it is closest to where the failure happened:
+
+When the chain branches, as with `errors.Join` or `fmt.Errorf` with several `%w` verbs, every branch is included. Errors are ordered as `errors.Is` visits them, depth first with each error before its cause, so in `errors.Join(a, b)` a value in `b` counts as further in than one in `a`: `Key.From` prefers `b`, `Key.Outer` prefers `a`.
 
 ```go
 if e, ok := errs.From(err); ok {

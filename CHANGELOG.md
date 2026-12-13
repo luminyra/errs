@@ -6,6 +6,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `Key.Outer` returns the outermost value of an attribute, so an outer layer such as an API boundary can override a status or a public message that a lower layer set. `Key.From` still returns the innermost value.
+
+### Changed
+
+- `Key.From`, `Key.Outer`, `Error.Attrs`, `Error.Time`, `Error.Stack`, `%+v` and `LogValue` see every branch of an `errors.Join` (or of `fmt.Errorf` with several `%w`), not only the first. Errors are ordered in depth-first pre-order, as `errors.Is` visits them; the last in that order is the innermost, so in `errors.Join(a, b)` `Key.From` prefers a value in `b` and `Key.Outer` one in `a`. Previously attributes on later branches were invisible.
+
 ## [0.1.0] - 2026-11-26
 
 ### Added

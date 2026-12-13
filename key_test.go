@@ -37,3 +37,28 @@ func TestKeys(t *testing.T) {
 		t.Error("Key.From must report false for errors from other packages")
 	}
 }
+
+func TestKeyOuter(t *testing.T) {
+	inner := New("missing row", Code.Attr("NOT_FOUND"), userID.Attr(1), slog.String("table", "users"))
+	middle := Errorf("repo: %w", inner)
+	outer := Wrap(middle, "get user", userID.Attr(2), userID.Attr(3), slog.Int("attempt", 3))
+
+	if id, ok := userID.Outer(outer); !ok || id != 3 {
+		t.Errorf("user_id must resolve to the last outermost value: %d, %t", id, ok)
+	}
+	if id, ok := userID.From(outer); !ok || id != 1 {
+		t.Errorf("From must keep the innermost value: %d, %t", id, ok)
+	}
+	if code, ok := Code.Outer(outer); !ok || code != "NOT_FOUND" {
+		t.Errorf("a key set only by an inner error = %q, %t", code, ok)
+	}
+	if n, ok := Key[int64]("attempt").Outer(outer); !ok || n != 3 {
+		t.Errorf("plain slog.Int attribute as int64 = %d, %t", n, ok)
+	}
+	if _, ok := Key[string]("missing").Outer(outer); ok {
+		t.Error("missing key found")
+	}
+	if _, ok := Code.Outer(errors.New("plain")); ok {
+		t.Error("Key.Outer must report false for errors from other packages")
+	}
+}

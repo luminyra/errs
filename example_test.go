@@ -63,3 +63,17 @@ func ExampleRecover() {
 	fmt.Println(err, code)
 	// Output: panic: assignment to entry in nil map INVENTORY_PANIC
 }
+
+func ExampleKey_Outer() {
+	// A repository sets a public message; the API boundary replaces it.
+	err := errs.New("no rows", errs.Public.Attr("Order not found."))
+	err = errs.Wrap(err, "reserve stock", errs.Public.Attr("The order can no longer be changed."))
+
+	inner, _ := errs.Public.From(err)
+	outer, _ := errs.Public.Outer(err)
+	fmt.Println(inner)
+	fmt.Println(outer)
+	// Output:
+	// Order not found.
+	// The order can no longer be changed.
+}

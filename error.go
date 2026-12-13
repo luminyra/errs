@@ -80,19 +80,16 @@ func Recover(fn func(), attrs ...slog.Attr) (err error) {
 // newError must be called directly by the exported function the user called,
 // so that the captured stack starts at the user's frame.
 func newError(msg string, cause error, attrs []slog.Attr) *Error {
+	e := &Error{msg: msg, cause: cause, attrs: slices.Clone(attrs)}
 	// Capture into a stack-allocated array and keep only the frames that
 	// exist: typical stacks are 5-15 frames deep, so this allocates far less
 	// than a full maxStackDepth slice. Skip runtime.Callers, newError and the
 	// exported caller.
 	var pcs [maxStackDepth]uintptr
 	n := runtime.Callers(3, pcs[:])
-	return &Error{
-		msg:   msg,
-		cause: cause,
-		attrs: slices.Clone(attrs),
-		time:  time.Now(),
-		stack: slices.Clone(pcs[:n]),
-	}
+	e.time = time.Now()
+	e.stack = slices.Clone(pcs[:n])
+	return e
 }
 
 // From returns the outermost *Error in the chain of err.
@@ -117,36 +114,52 @@ func (e *Error) Unwrap() error {
 	return e.cause
 }
 
-// appendChain appends e and every *Error found by unwrapping, outermost
-// first. Callers pass a stack-allocated buffer, so walking a typical chain
-// does not allocate.
+// appendChain appends e and every *Error in the tree of its cause, in the
+// order described by appendTree.
 func (e *Error) appendChain(dst []*Error) []*Error {
-	dst = append(dst, e)
-	for cur := e; ; {
-		next, ok := errors.AsType[*Error](cur.cause)
-		if !ok {
+	return appendTree(append(dst, e), e.cause)
+}
+
+// appendTree appends every *Error in the tree of err in depth-first
+// pre-order, the order in which [errors.Is] visits it: an error comes
+// before its causes, and the branches of an error made by [errors.Join] or
+// by [fmt.Errorf] with several %w verbs follow one another in order. The
+// first error appended is the outermost and the last is the innermost.
+// Callers pass a stack-allocated buffer, so walking a typical chain does
+// not allocate.
+func appendTree(dst []*Error, err error) []*Error {
+	for err != nil {
+		switch x := err.(type) {
+		case *Error:
+			dst = append(dst, x)
+			err = x.cause
+		case interface{ Unwrap() error }:
+			err = x.Unwrap()
+		case interface{ Unwrap() []error }:
+			for _, branch := range x.Unwrap() {
+				dst = appendTree(dst, branch)
+			}
+			return dst
+		default:
 			return dst
 		}
-		dst = append(dst, next)
-		cur = next
 	}
+	return dst
 }
 
 func (e *Error) innermost() *Error {
-	cur := e
-	for {
-		next, ok := errors.AsType[*Error](cur.cause)
-		if !ok {
-			return cur
-		}
-		cur = next
-	}
+	var buf [maxInlineChain]*Error
+	chain := e.appendChain(buf[:0])
+	return chain[len(chain)-1]
 }
 
 // Attrs returns the attributes of the whole chain, merged by key, with their
 // values resolved. Keys keep the position of their first appearance,
 // outermost first; for a repeated key the innermost value wins, because it
-// is closest to where the error happened.
+// is closest to where the error happened. When the chain branches, as with
+// [errors.Join], the attributes of every branch are included: errors are
+// taken in depth-first pre-order, the order in which [errors.Is] visits
+// them, so a later branch counts as further in than an earlier one.
 func (e *Error) Attrs() []slog.Attr {
 	var buf [maxInlineChain]*Error
 	chain := e.appendChain(buf[:0])
@@ -172,10 +185,14 @@ func (e *Error) Attrs() []slog.Attr {
 	return merged
 }
 
-// lookup returns the innermost attribute with the given key.
-func (e *Error) lookup(key string) (slog.Attr, bool) {
-	var buf [maxInlineChain]*Error
-	for _, c := range slices.Backward(e.appendChain(buf[:0])) {
+// lookup returns the innermost attribute with the given key in chain, which
+// is ordered outermost first, or the outermost one if outer is set. Within
+// one error the last attribute with the key wins, as in Attrs.
+func lookup(chain []*Error, key string, outer bool) (slog.Attr, bool) {
+	if !outer {
+		slices.Reverse(chain)
+	}
+	for _, c := range chain {
 		for _, a := range slices.Backward(c.attrs) {
 			if a.Key == key {
 				return a, true
@@ -185,13 +202,17 @@ func (e *Error) lookup(key string) (slog.Attr, bool) {
 	return slog.Attr{}, false
 }
 
-// Time returns when the innermost error of the chain was created.
+// Time returns when the innermost error of the chain was created. A
+// branching chain, as made by [errors.Join], is walked in depth-first
+// pre-order, as in [Error.Attrs], and the last error in that order counts as
+// the innermost.
 func (e *Error) Time() time.Time {
 	return e.innermost().time
 }
 
 // Stack returns the frames of the stack captured by the innermost error of
-// the chain, starting at the frame that created it.
+// the chain, starting at the frame that created it, chosen as in
+// [Error.Time].
 func (e *Error) Stack() iter.Seq[runtime.Frame] {
 	pcs := e.innermost().stack
 	return func(yield func(runtime.Frame) bool) {

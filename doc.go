@@ -20,7 +20,12 @@
 //
 // When errors from this package wrap each other, [Error.Attrs] merges the
 // attributes of the whole chain and [Key.From] returns the innermost value,
-// because it is closest to where the error happened.
+// because it is closest to where the error happened. [Key.Outer] returns the
+// outermost value instead, so an outer layer can override a status code or a
+// public message that a lower layer set. A chain that branches, as made by
+// [errors.Join], is walked in depth-first pre-order, the order in which
+// [errors.Is] visits it, so the attributes of every branch are seen; a later
+// branch counts as further in than an earlier one.
 //
 // # Inspection and logging
 //
