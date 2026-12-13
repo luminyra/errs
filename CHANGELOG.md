@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-14
+
+Released as `v0.2.0`.
+
 ### Added
 
 - `Key.Outer` returns the outermost value of an attribute, so an outer layer such as an API boundary can override a status or a public message that a lower layer set. `Key.From` still returns the innermost value.
