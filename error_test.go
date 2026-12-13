@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestWrapNil(t *testing.T) {
@@ -63,6 +64,64 @@ func TestAttrsMergeAcrossChain(t *testing.T) {
 	innerErr, _ := From(inner)
 	if !e.Time().Equal(innerErr.Time()) {
 		t.Error("Time must come from the innermost error")
+	}
+}
+
+// errSentinel is created while the package initializes, like a real sentinel.
+var errSentinel = Sentinel("lib: invalid token", Code.Attr("LIB_INVALID"))
+
+func TestSentinel(t *testing.T) {
+	bare, _ := From(errSentinel)
+	if !bare.Time().IsZero() {
+		t.Errorf("a sentinel has time %v, want zero", bare.Time())
+	}
+	for f := range bare.Stack() {
+		t.Errorf("a sentinel has stack frame %s", f.Function)
+	}
+	if got := fmt.Sprintf("%+v", errSentinel); got != "lib: invalid token\ncode: LIB_INVALID" {
+		t.Errorf("%%+v = %q", got)
+	}
+	var buf bytes.Buffer
+	slog.New(slog.NewTextHandler(&buf, nil)).Error("failed", "err", errSentinel)
+	if out := buf.String(); !strings.Contains(out, "err.code=LIB_INVALID") ||
+		strings.Contains(out, "err.time=") || strings.Contains(out, "err.stacktrace=") {
+		t.Errorf("log of a bare sentinel = %s", out)
+	}
+
+	before := time.Now()
+	err := Wrap(Errorf("verify: %w", errSentinel), "handle request")
+	if !errors.Is(err, errSentinel) || errors.Is(err, Sentinel("lib: invalid token")) {
+		t.Fatal("errors.Is must compare sentinels by identity")
+	}
+	if code, _ := Code.From(err); code != "LIB_INVALID" {
+		t.Errorf("sentinel attribute = %q", code)
+	}
+	e, _ := From(err)
+	if e.Time().Before(before) {
+		t.Errorf("Time = %v, want the time of Errorf, after %v", e.Time(), before)
+	}
+	// The innermost error with a stack trace is the one Errorf made.
+	errorf, _ := errors.AsType[*Error](e.Unwrap())
+	if !e.Time().Equal(errorf.Time()) {
+		t.Error("Time must come from the innermost error with a stack trace")
+	}
+	for f := range e.Stack() {
+		if !strings.HasSuffix(f.Function, "TestSentinel") {
+			t.Errorf("first frame = %q, want the wrapping function", f.Function)
+		}
+		break
+	}
+	if verbose := fmt.Sprintf("%+v", err); !strings.Contains(verbose, "--- stack ---\n") || !strings.Contains(verbose, "TestSentinel") {
+		t.Errorf("%%+v of a wrapped sentinel = %s", verbose)
+	}
+}
+
+func TestSentinelCopiesAttrs(t *testing.T) {
+	attrs := []slog.Attr{slog.String("k", "v")}
+	err := Sentinel("x", attrs...)
+	attrs[0] = slog.String("k", "changed")
+	if v, _ := Key[string]("k").From(err); v != "v" {
+		t.Errorf("Sentinel must copy its attributes, got %q", v)
 	}
 }
 

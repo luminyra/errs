@@ -27,6 +27,14 @@
 // [errors.Is] visits it, so the attributes of every branch are seen; a later
 // branch counts as further in than an earlier one.
 //
+// # Sentinels
+//
+// Declare package-level sentinel errors with [Sentinel], which records no
+// time or stack trace, and wrap them where they are returned. [Error.Time],
+// [Error.Stack], %+v and logging use the innermost error that has a stack
+// trace, so they report where the failure happened rather than the
+// program's initialization.
+//
 // # Inspection and logging
 //
 // Errors support [errors.Is] and [errors.As] through Unwrap; [From] returns

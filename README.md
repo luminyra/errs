@@ -14,7 +14,7 @@ The errors stay ordinary Go errors: `errors.Is`, `errors.As` and `%w` keep worki
 - **slog attributes.** Details are plain `slog.Attr` values, so anything slog can log can be attached, and logging an error expands it into a structured group.
 - **Typed keys.** `errs.Key[T]` attaches a value and reads it back with its type, with no type assertions and no stringly typed maps.
 - **Codes and public messages.** `errs.Code` and `errs.Public` separate what your API returns from what your logs record.
-- **Stack traces and panics.** Every error records where it was created, and `errs.Recover` turns a panic into an error.
+- **Stack traces and panics.** Every error records where it was created, except package-level sentinels made with `errs.Sentinel`, and `errs.Recover` turns a panic into an error.
 - **Cheap to inspect and log.** Reading an attribute back does not allocate, and a stack trace is formatted once per error, however often it is logged.
 
 <p align="center">
@@ -160,6 +160,21 @@ err := errs.Wrap(repoErr, "reserve stock", errs.Public.Attr("The order can no lo
 message, _ := errs.Public.Outer(err) // the handler's message, not the repository's
 ```
 
+### Declare sentinel errors
+
+Declare package-level errors that callers match with `errors.Is` using `errs.Sentinel`, and wrap them where they are returned:
+
+```go
+var ErrOrderNotFound = errs.Sentinel("order not found", errs.Code.Attr("ORDER_NOT_FOUND"))
+
+func findOrder(id int) error {
+	// ...
+	return errs.Wrap(ErrOrderNotFound, "find order", OrderID.Attr(id))
+}
+```
+
+A sentinel has no time or stack trace; `errs.New` at package level would record the program's start-up instead. The time, the stack trace and `%+v` come from the innermost error that has a stack trace, here the `Wrap` call.
+
 ### Inspect the whole chain
 
 When errors from this package wrap each other, the innermost value of a key wins in `Attrs`, `Key.From` and logs, because it is closest to where the failure happened:
@@ -190,7 +205,7 @@ A panic value that is an `error` stays in the chain, so `errors.Is` still matche
 
 ## How it works
 
-- An `*errs.Error` holds a message, an optional cause, attributes, its creation time and a stack trace captured when it was created. It is immutable and safe to share between goroutines.
+- An `*errs.Error` holds a message, an optional cause, attributes, its creation time and a stack trace captured when it was created. An error made by `Sentinel` has no time or stack trace, and `Time`, `Stack`, `%+v` and `LogValue` use the innermost error of the chain that has them. It is immutable and safe to share between goroutines.
 - `Error()` returns `"message: cause"`. `Unwrap` returns the cause, so standard error inspection sees through it.
 - `Key.Attr` keeps the original Go type of a value, so `Key[int]` reads back an `int`. For attributes created with slog functions, `Key.From` returns the type that `slog.Value.Any` reports, which is `int64` for `slog.Int`.
 - `LogValue` resolves the error into a group with `message`, the merged attributes, `time` and `stacktrace`. Any slog handler, including JSON handlers, renders it.
@@ -214,8 +229,8 @@ Capturing the stack trace is most of the cost of creating an error, so create er
 
 | Task | API |
 | --- | --- |
-| Create and wrap | `New`, `Errorf`, `Wrap`, `Recover` |
-| Attach and read typed values | `Key[T]`, `Key.Attr`, `Key.From`, `Code`, `Public` |
+| Create and wrap | `New`, `Sentinel`, `Errorf`, `Wrap`, `Recover` |
+| Attach and read typed values | `Key[T]`, `Key.Attr`, `Key.From`, `Key.Outer`, `Code`, `Public` |
 | Inspect | `From`, `Error.Attrs`, `Error.Time`, `Error.Stack`, `%+v` |
 | Log | `Error.LogValue` (used by slog automatically) |
 

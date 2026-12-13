@@ -17,9 +17,10 @@ import (
 const maxStackDepth = 32
 
 // Error is a structured error created by this package: a message, an
-// optional cause, slog attributes, the creation time and a stack trace. Use
-// From or [errors.AsType] to obtain it from an error chain. An *Error is
-// immutable and safe for concurrent use as long as its attribute values are.
+// optional cause, slog attributes, the creation time and a stack trace. An
+// error made by [Sentinel] has no creation time or stack trace. Use From or
+// [errors.AsType] to obtain it from an error chain. An *Error is immutable
+// and safe for concurrent use as long as its attribute values are.
 type Error struct {
 	msg   string
 	cause error
@@ -40,6 +41,21 @@ const maxInlineChain = 8
 // New returns an error with the given message and attributes.
 func New(msg string, attrs ...slog.Attr) error {
 	return newError(msg, nil, attrs)
+}
+
+// Sentinel returns an error with the given message and attributes but
+// without a creation time or stack trace, for a package-level sentinel that
+// callers compare with [errors.Is]:
+//
+//	var ErrNotFound = errs.Sentinel("not found", errs.Code.Attr("NOT_FOUND"))
+//
+// An error made by New at package level would record the program's
+// initialization as its time and stack. Wrap a sentinel where it is
+// returned, such as errs.Wrap(ErrNotFound, "load user"), to record when and
+// where the failure happened; [Error.Time], [Error.Stack], %+v and LogValue
+// skip errors without a stack trace.
+func Sentinel(msg string, attrs ...slog.Attr) error {
+	return &Error{msg: msg, attrs: slices.Clone(attrs)}
 }
 
 // Errorf returns an error formatted with [fmt.Errorf]. The %w verb is supported
@@ -147,10 +163,16 @@ func appendTree(dst []*Error, err error) []*Error {
 	return dst
 }
 
-func (e *Error) innermost() *Error {
+// traced returns the innermost error of the tree that has a stack trace,
+// skipping those made by Sentinel, or nil if there is none.
+func (e *Error) traced() *Error {
 	var buf [maxInlineChain]*Error
-	chain := e.appendChain(buf[:0])
-	return chain[len(chain)-1]
+	for _, c := range slices.Backward(e.appendChain(buf[:0])) {
+		if c.stack != nil {
+			return c
+		}
+	}
+	return nil
 }
 
 // Attrs returns the attributes of the whole chain, merged by key, with their
@@ -202,19 +224,28 @@ func lookup(chain []*Error, key string, outer bool) (slog.Attr, bool) {
 	return slog.Attr{}, false
 }
 
-// Time returns when the innermost error of the chain was created. A
-// branching chain, as made by [errors.Join], is walked in depth-first
-// pre-order, as in [Error.Attrs], and the last error in that order counts as
-// the innermost.
+// Time returns when the innermost error of the chain that has a stack trace
+// was created, which is where the failure was first recorded. Errors made by
+// [Sentinel] are skipped. A branching chain, as made by [errors.Join], is
+// walked in depth-first pre-order, as in [Error.Attrs], and the last error
+// with a stack trace in that order counts as the innermost. Time returns the
+// zero time if no error of the chain has a stack trace.
 func (e *Error) Time() time.Time {
-	return e.innermost().time
+	if t := e.traced(); t != nil {
+		return t.time
+	}
+	return time.Time{}
 }
 
 // Stack returns the frames of the stack captured by the innermost error of
-// the chain, starting at the frame that created it, chosen as in
-// [Error.Time].
+// the chain that has a stack trace, starting at the frame that created it,
+// chosen as in [Error.Time]. Errors made by [Sentinel] are skipped. The
+// sequence is empty if no error of the chain has a stack trace.
 func (e *Error) Stack() iter.Seq[runtime.Frame] {
-	pcs := e.innermost().stack
+	var pcs []uintptr
+	if t := e.traced(); t != nil {
+		pcs = t.stack
+	}
 	return func(yield func(runtime.Frame) bool) {
 		frames := runtime.CallersFrames(pcs)
 		for {
@@ -230,9 +261,13 @@ func (e *Error) Stack() iter.Seq[runtime.Frame] {
 }
 
 // stackTrace formats Stack as one "function\n\tfile:line" entry per frame.
-// The result is cached on the innermost error.
+// The result is cached on the error that captured the stack. It is empty if
+// no error of the chain has a stack trace.
 func (e *Error) stackTrace() string {
-	in := e.innermost()
+	in := e.traced()
+	if in == nil {
+		return ""
+	}
 	in.traceOnce.Do(func() {
 		var sb strings.Builder
 		sb.Grow(len(in.stack) * 96) // a typical frame is 60-120 bytes
@@ -250,7 +285,8 @@ func (e *Error) stackTrace() string {
 }
 
 // Format implements [fmt.Formatter]. %s and %v print the message, %q prints it
-// quoted, and %+v also prints the attributes and the stack trace.
+// quoted, and %+v also prints the attributes and the stack trace, if the
+// chain has one.
 func (e *Error) Format(s fmt.State, verb rune) {
 	switch verb {
 	case 'v':
@@ -259,8 +295,10 @@ func (e *Error) Format(s fmt.State, verb rune) {
 			for _, a := range e.Attrs() {
 				fmt.Fprintf(s, "\n%s: %v", a.Key, a.Value)
 			}
-			io.WriteString(s, "\n--- stack ---\n")
-			io.WriteString(s, e.stackTrace())
+			if trace := e.stackTrace(); trace != "" {
+				io.WriteString(s, "\n--- stack ---\n")
+				io.WriteString(s, trace)
+			}
 		}
 	case 's':
 		io.WriteString(s, e.Error())
@@ -272,15 +310,18 @@ func (e *Error) Format(s fmt.State, verb rune) {
 }
 
 // LogValue implements [slog.LogValuer]. It returns a group with the message,
-// the merged attributes, the time and the stack trace.
+// the merged attributes, the time and the stack trace. A chain without a
+// stack trace, such as a bare [Sentinel], has no time or stacktrace entry.
 func (e *Error) LogValue() slog.Value {
 	merged := e.Attrs()
 	attrs := make([]slog.Attr, 0, len(merged)+3)
 	attrs = append(attrs, slog.String("message", e.Error()))
 	attrs = append(attrs, merged...)
-	attrs = append(attrs,
-		slog.Time("time", e.Time()),
-		slog.String("stacktrace", e.stackTrace()),
-	)
+	if t := e.traced(); t != nil {
+		attrs = append(attrs,
+			slog.Time("time", t.time),
+			slog.String("stacktrace", e.stackTrace()),
+		)
+	}
 	return slog.GroupValue(attrs...)
 }

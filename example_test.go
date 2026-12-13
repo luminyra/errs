@@ -77,3 +77,15 @@ func ExampleKey_Outer() {
 	// Order not found.
 	// The order can no longer be changed.
 }
+
+var ErrOrderNotFound = errs.Sentinel("order not found", errs.Code.Attr("ORDER_NOT_FOUND"))
+
+func ExampleSentinel() {
+	// Wrap the sentinel where it is returned to record when and where.
+	err := errs.Wrap(ErrOrderNotFound, "load order")
+
+	e, _ := errs.From(err)
+	code, _ := errs.Code.From(err)
+	fmt.Println(err, errors.Is(err, ErrOrderNotFound), code, !e.Time().IsZero())
+	// Output: load order: order not found true ORDER_NOT_FOUND true
+}
