@@ -1,4 +1,4 @@
-<img align="right" src="https://images.luminyra.dev/luminyra/github/errs/logo.webp" alt="A cracked terracotta seal wrapped in parchment with a colored context tab." width="96" height="96">
+<img align="right" src="https://images.luminyra.dev/luminyra/github/errs/logo-v5.webp" alt="A coral warning flag on a stack of annotation slips." width="96" height="96">
 
 # errs
 
